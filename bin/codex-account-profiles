@@ -14,10 +14,13 @@ const { createTurnLifecycle } = require("./turn-lifecycle");
 const { createConversationState, isMissingRollout } = require("./conversation-state");
 const { resolveDataDir, runtimeDataDir, hostRuntimeDir, launcherHost } = require("./data-dir");
 const { readNativeRegistry, readHostSelection } = require("./native-registry");
+const { isConfirmedRateLimitDiagnostic, isConfirmedRateLimitMessage } = require("./proxy-policy");
 
 // VS Code's Electron executable can run this script as Node during login.
 // Do not leak that mode to Codex or to the browser it opens for authentication.
 delete process.env.ELECTRON_RUN_AS_NODE;
+
+const DEFAULT_PROXY_LIMIT_COOLDOWN_MS = 10 * 60 * 1000;
 
 function start(home, cleanup = () => {}, runtime = {}, extraArgs = []) {
   const child = spawnCodex([...extraArgs, ...process.argv.slice(2)], {
@@ -80,6 +83,86 @@ function stopBackendProcess(backendChild, timeoutMs = 5000) {
   });
 }
 
+function readLimits(home) {
+  return new Promise((resolve) => {
+    const child = spawnCodex(["-c", 'cli_auth_credentials_store="file"', "app-server"], {
+      env: { ...process.env, CODEX_HOME: home },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const rl = createInterface({ input: child.stdout });
+    const finish = (result = null) => { clearTimeout(timeout); rl.close(); child.kill(); resolve(result); };
+    const timeout = setTimeout(finish, 10000);
+    child.once("error", () => finish());
+    child.once("exit", () => finish());
+    child.stdin.on("error", () => finish());
+    rl.on("line", (line) => {
+      try {
+        const message = JSON.parse(line);
+        if (message.id === 1) {
+          child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
+          child.stdin.write(JSON.stringify({ id: 2, method: "account/rateLimits/read", params: {} }) + "\n");
+        }
+        if (message.id === 2) {
+          clearTimeout(timeout);
+          rl.close();
+          child.kill();
+          resolve(message.result || null);
+        }
+      } catch { /* Ignore non-JSON diagnostics. */ }
+    });
+    child.stdin.write(JSON.stringify({ id: 1, method: "initialize", params: {
+      clientInfo: { name: "codex-account-profiles", title: "Codex Account Profiles", version: "0.1.0" },
+    } }) + "\n");
+  });
+}
+
+function runStartupProbe(home, prompt) {
+  return new Promise((resolve) => {
+    const child = spawnCodex(["-c", 'cli_auth_credentials_store="file"', "exec", "--ephemeral", "--skip-git-repo-check", prompt], {
+      env: { ...process.env, CODEX_HOME: home },
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const timeout = setTimeout(() => {
+      child.kill("SIGTERM");
+      resolve(false);
+    }, 30000);
+    child.once("error", () => {
+      clearTimeout(timeout);
+      resolve(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      resolve(code === 0);
+    });
+  });
+}
+
+function remaining(result) {
+  const buckets = Object.keys(result?.rateLimitsByLimitId || {}).length
+    ? Object.values(result.rateLimitsByLimitId)
+    : [result?.rateLimits || result || {}];
+  const values = buckets.flatMap((limits) => [limits.primary, limits.secondary])
+    .filter(Boolean)
+    .map((window) => Math.max(0, 100 - (window.usedPercent ?? 100)));
+  return values.length ? Math.min(...values) : 0;
+}
+
+async function chooseStartupAccount(registry, accounts) {
+  if (Number(registry.startupSelectionMode) === 2) {
+    const prompt = typeof registry.startupProbePrompt === "string" && registry.startupProbePrompt.trim()
+      ? registry.startupProbePrompt.trim()
+      : "Reply with OK.";
+    for (const account of accounts) await runStartupProbe(account.codexHome, prompt);
+  }
+  let selected;
+  let best = -1;
+  for (const account of accounts) {
+    const score = remaining(await readLimits(account.codexHome));
+    if (score > best) { best = score; selected = account; }
+  }
+  return selected;
+}
+
 function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner, accountTimeoutMs = 60000) {
   let current = selected;
   const runtimeId = owner && randomUUID();
@@ -92,6 +175,13 @@ function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner
   let initializedMessage;
   let clientInitialized = false;
   let switching = false;
+  // Automatic switching stays off unless the registry opts in.
+  let autoSwitch = false;
+  let cooldownMs = DEFAULT_PROXY_LIMIT_COOLDOWN_MS;
+  let exhausted = false;
+  let exhaustionSwitchAttempted = false;
+  let choosing = false;
+  const limitedUntil = new Map();
   let lastSwitchError;
   const turnLifecycle = createTurnLifecycle();
   let deferredSwitchTimer;
@@ -118,8 +208,26 @@ function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner
     const registry = JSON.parse(readFileSync(join(registryDir, "accounts.json"), "utf8"));
     const registered = Array.isArray(registry) ? registry : registry.accounts;
     if (!Array.isArray(registered)) throw new Error("Account registry has no accounts array");
+    autoSwitch = registry.autoSwitch === true;
+    const minutes = Number(registry.cooldownMinutes ?? 10);
+    cooldownMs = Number.isFinite(minutes) && minutes >= 0 ? minutes * 60 * 1000 : DEFAULT_PROXY_LIMIT_COOLDOWN_MS;
     accounts = registered.filter((account) => account && account.enabled !== false && existsSync(account.codexHome));
     return accounts;
+  };
+
+  // Read the opt-in at each use so that toggling it applies to a running proxy.
+  const autoSwitchEnabled = () => {
+    try { reloadAccounts(); } catch (error) {
+      autoSwitch = false;
+      process.stderr.write(`Codex registry reload failed: ${error}\n`);
+    }
+    return autoSwitch;
+  };
+
+  const reportLimit = () => {
+    exhausted = true;
+    exhaustionSwitchAttempted = false;
+    try { writeJsonAtomicSync(join(dataDir, "rate-limit-trigger.json"), { accountId: current.id, detectedAt: Date.now() }); } catch {}
   };
 
   function publishIdentity(account, result) {
@@ -299,12 +407,20 @@ function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner
         reportIdentityError("Codex reported that no account is signed in.");
       }
       message = conversations.toClient(message);
-      turnLifecycle.recordBackendMessage(message);
+      if (turnLifecycle.recordBackendMessage(message) && autoSwitchEnabled()) {
+        try { writeJsonAtomicSync(join(dataDir, "turn-finished.json"), { accountId: current.id, finishedAt: Date.now(), method: message.method }); } catch {}
+      }
+      if (isConfirmedRateLimitMessage(message) && autoSwitchEnabled()) reportLimit();
       const unverifiedAccountEvent = owner && switching && message.method === "account/updated";
       if ((!restoring || message.id !== undefined) && !unverifiedAccountEvent) process.stdout.write(JSON.stringify(message) + "\n");
       if (canSwitch()) schedulePendingSwitch();
     });
     backendChild.stderr.pipe(process.stderr, { end: false });
+    backendChild.stderr.on("data", (chunk) => {
+      if (backendChild !== child || !isConfirmedRateLimitDiagnostic(chunk.toString()) || !autoSwitchEnabled()) return;
+      reportLimit();
+      schedulePendingSwitch();
+    });
     backendChild.once("error", reject);
     backendChild.once("exit", (code, signal) => {
       clearTimeout(timeout);
@@ -387,6 +503,40 @@ function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner
     } finally { restoring = false; }
   };
 
+  // Quota is read before `switching` is set, so turns sent meanwhile are not rejected.
+  const chooseAvailableAccount = async () => {
+    if (exhaustionSwitchAttempted) return;
+    exhaustionSwitchAttempted = true;
+    choosing = true;
+    try {
+      const from = current;
+      if (remaining(await readLimits(from.codexHome)) >= 100) {
+        exhausted = false;
+        return;
+      }
+      reloadAccounts();
+      limitedUntil.set(from.id, Date.now() + cooldownMs);
+      const candidates = [];
+      for (const account of accounts) {
+        if (account.id === from.id || (limitedUntil.get(account.id) ?? 0) > Date.now()) continue;
+        const score = remaining(await readLimits(account.codexHome));
+        if (score >= 100) candidates.push({ account, score });
+      }
+      candidates.sort((a, b) => b.score - a.score);
+      if (current !== from || !autoSwitchEnabled()) return;
+      // A turn started while quota was being read: retry at its boundary.
+      if (!canSwitch() || switching) {
+        exhaustionSwitchAttempted = false;
+        return;
+      }
+      return candidates[0]?.account;
+    } catch (error) {
+      process.stderr.write(`Codex automatic account selection failed: ${error}\n`);
+    } finally {
+      choosing = false;
+    }
+  };
+
   const switchBackend = async (requestedId) => {
     if (!requestedId || !canSwitch() || switching) return false;
     switching = true;
@@ -405,6 +555,9 @@ function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner
       await stopBackendProcess(previousChild);
       const auth = await spawnBackend(replacement, true, true);
       current = replacement;
+      exhausted = false;
+      exhaustionSwitchAttempted = false;
+      try { unlinkSync(join(dataDir, "rate-limit-trigger.json")); } catch {}
       notifyAccountUpdated(auth);
       return true;
     } catch (error) {
@@ -441,7 +594,14 @@ function startProxy(dataDir, selected, accounts, backendArgs, registryDir, owner
     deferredSwitchTimer = setTimeout(async () => {
       deferredSwitchTimer = undefined;
       if (!canSwitch() || switching) return;
-      await consumePendingSwitchRequest();
+      const switched = await consumePendingSwitchRequest();
+      if (switched || choosing || !exhausted || !canSwitch() || switching || !autoSwitchEnabled()) return;
+      const previousId = current.id;
+      const next = await chooseAvailableAccount();
+      if (next && await switchBackend(next.id)) {
+        // Tell the extension this was automatic, so it can keep the selection.
+        try { writeJsonAtomicSync(join(dataDir, "auto-switch.json"), { accountId: next.id, previousId, runtimeId }); } catch {}
+      }
     }, 100);
   };
 
@@ -581,7 +741,10 @@ async function main() {
 
   const explicitId = process.env.CODEX_ACCOUNT_PROFILES_ACCOUNT_ID;
   const chosenId = explicitId || preference || registry.forcedAccountId;
-  const selected = accounts.find(account => account.id === chosenId) || (explicitId ? undefined : accounts[0]);
+  let selected = accounts.find(account => account.id === chosenId);
+  // Startup probes are opt-in and never delay a managed Native Integration bootstrap.
+  if (!selected && !explicitId && !owner && registry.autoSwitch === true) selected = await chooseStartupAccount(registry, accounts);
+  selected ||= explicitId ? undefined : accounts[0];
   if (!selected) throw new Error("The selected profile is unavailable");
   if (args.includes("app-server")) {
     startProxy(dataDir, selected, accounts, args, registryDir, owner, accountTimeoutMs);

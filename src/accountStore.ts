@@ -8,6 +8,7 @@ export interface AccountProfile {
   codexHome: string;
   enabled: boolean;
   priority: number;
+  lastLimitedAt?: number;
   importStatus?: "ready" | "needsLogin" | "unverified";
   importReason?: string;
 }
@@ -51,6 +52,12 @@ export class AccountStore {
       await this.state.update(KEY, [...accounts, account]);
       return account;
     });
+  }
+
+  async markLimited(id: string): Promise<void> {
+    await this.mutate(accounts => accounts.map((account) =>
+      account.id === id ? { ...account, lastLimitedAt: Date.now() } : account,
+    ));
   }
 
   async update(id: string, changes: Partial<AccountProfile>): Promise<void> {

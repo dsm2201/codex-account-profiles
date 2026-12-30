@@ -38,6 +38,9 @@ class AccountStore {
             return account;
         });
     }
+    async markLimited(id) {
+        await this.mutate(accounts => accounts.map((account) => account.id === id ? { ...account, lastLimitedAt: Date.now() } : account));
+    }
     async update(id, changes) {
         await this.mutate(accounts => accounts.map((account) => account.id === id ? { ...account, ...changes } : account));
     }

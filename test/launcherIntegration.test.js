@@ -9,7 +9,7 @@ const { hostRuntimeDir } = require("../bin/data-dir");
 
 const launcher = path.resolve(__dirname, "..", "bin", "codex-account-profiles");
 
-test("quota errors do not rotate profiles or replay user turns, even with legacy auto-switch settings", async (t) => {
+test("with auto-switch off, quota errors do not rotate profiles or replay user turns", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-account-profiles-integration-"));
   let stopLauncher;
   t.after(async () => {
@@ -27,7 +27,7 @@ test("quota errors do not rotate profiles or replay user turns, even with legacy
   await fs.writeFile(path.join(secondHome, "auth.json"), "{\"profile\":\"second\"}");
   await fs.writeFile(path.join(thirdHome, "auth.json"), "{\"profile\":\"third\"}");
   await fs.writeFile(path.join(dataDir, "accounts.json"), JSON.stringify({
-    autoSwitch: true,
+    autoSwitch: false,
     startupSelectionMode: 2,
     accounts: [
       { id: "first", name: "First", codexHome: firstHome, enabled: true },
@@ -177,7 +177,7 @@ rl.on("line", (line) => {
   await waitFor(() => output.join("").includes('"id":9') && output.join("").includes('"profile":"first"'), 3000, errors);
 
   await fs.writeFile(path.join(dataDir, "accounts.json"), JSON.stringify({
-    autoSwitch: true,
+    autoSwitch: false,
     startupSelectionMode: 2,
     accounts: [
       { id: "first", name: "First", codexHome: firstHome, enabled: true },

@@ -1,5 +1,9 @@
 # Windows compatibility
 
+## Changes since physical validation
+
+Automatic switching was restored after the checks below as an opt-in (`codexAccountProfiles.autoSwitch`, default off). Neither mode of that change has been tested on a real Windows computer or run through the Windows automated suite. The statements below about removed switching and startup probes describe the validated 0.5.7 build, which matches the current default behavior.
+
 ## 0.5.7 physical validation
 
 **Tested on Windows 10 and Windows 11 (x64).**

@@ -103,6 +103,90 @@
     "configuration": {
       "title": "Codex Account Profiles",
       "properties": {
+        "codexAccountProfiles.autoSwitch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to automatic profile selection. When on, a confirmed limit event switches to another profile with its full quota available, Start Codex picks the profile with the most remaining quota, and a standalone launch without a selected profile checks every account (see startupSelectionMode). When off, profiles change only when you choose one: no accounts are probed at startup and no prompt is sent."
+        },
+        "codexAccountProfiles.startupSelectionMode": {
+          "type": "number",
+          "enum": [
+            1,
+            2
+          ],
+          "enumDescriptions": [
+            "Read each account's quota without sending a prompt.",
+            "Send the startup probe prompt to each account, then select the account with the most remaining quota."
+          ],
+          "default": 2,
+          "description": "Applies only when autoSwitch is on. How accounts are checked at a standalone launch without a selected profile. Native Integration never probes during startup."
+        },
+        "codexAccountProfiles.startupProbePrompt": {
+          "type": "string",
+          "default": "Reply with OK.",
+          "description": "Applies only when autoSwitch is on. Small prompt sent once to each account when startupSelectionMode is 2."
+        },
+        "codexAccountProfiles.confirmBeforeSwitch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Applies only when autoSwitch is on. Ask for confirmation before Start Codex uses the profile picked from quota. Switches triggered by a limit event are not confirmed."
+        },
+        "codexAccountProfiles.minimumRemainingPercent": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Applies only when autoSwitch is on. Minimum remaining quota required for Start Codex to pick a profile."
+        },
+        "codexAccountProfiles.cooldownMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "Applies only when autoSwitch is on. Minutes to avoid retrying a profile after a rate-limit failure."
+        },
+        "codexAccountProfiles.autoSwitch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to automatic profile selection. When on, a confirmed limit event switches to another fully available profile, Start Codex picks the profile with the most remaining quota, and standalone launches without a selection check every account (see startupSelectionMode). When off, profiles change only when you choose one: no accounts are probed at startup and no prompt is sent."
+        },
+        "codexAccountProfiles.startupSelectionMode": {
+          "type": "number",
+          "enum": [
+            1,
+            2
+          ],
+          "enumDescriptions": [
+            "Read each account's quota without sending a prompt.",
+            "Send the startup probe prompt to each account, then select the account with the most remaining quota."
+          ],
+          "default": 2,
+          "description": "Applies only when autoSwitch is on. How accounts are checked at a standalone launch without a selected profile. Native Integration never probes during startup."
+        },
+        "codexAccountProfiles.startupProbePrompt": {
+          "type": "string",
+          "default": "Reply with OK.",
+          "description": "Applies only when autoSwitch is on. Small prompt sent once to each account when startupSelectionMode is 2."
+        },
+        "codexAccountProfiles.confirmBeforeSwitch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Applies only when autoSwitch is on. Ask for confirmation before Start Codex uses the profile picked from quota. Switches triggered by a limit event are not confirmed."
+        },
+        "codexAccountProfiles.minimumRemainingPercent": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Applies only when autoSwitch is on. Minimum remaining quota required for Start Codex to pick a profile."
+        },
+        "codexAccountProfiles.cooldownMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "Applies only when autoSwitch is on. Minutes to avoid retrying a profile after a rate-limit failure."
+        },
         "codexAccountProfiles.cacheTtlSeconds": {
           "type": "number",
           "default": 60,
@@ -147,7 +231,7 @@
             "Show the most remaining quota first."
           ],
           "default": "current",
-          "description": "Order accounts in the profile view and reset planner. This never switches accounts automatically."
+          "description": "Order accounts in the profile view and reset planner. Changing the order never switches accounts."
         },
         "codexAccountProfiles.notifyQuotaRenewed": {
           "type": "boolean",

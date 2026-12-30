@@ -3,7 +3,7 @@
 [![Visual Studio Marketplace](https://img.shields.io/visual-studio-marketplace/v/tahaluh.tahaluh-codex-account-switcher?label=VS%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=tahaluh.tahaluh-codex-account-switcher)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Manage multiple authorized Codex profiles and manually switch between accounts for separate projects and workflows.
+Manage multiple authorized Codex profiles and switch between accounts for separate projects and workflows. Switching is manual by default, with an opt-in automatic mode.
 
 It lets you add accounts with the official `codex login` flow, view quota signals returned by Codex, and choose which authenticated profile should be used by the Codex VS Code integration. Chats and session history stay in the shared Codex home while authentication is switched per selected profile.
 
@@ -22,7 +22,7 @@ Typical uses:
 
 ### Manual Account Switching and Workspace Profile Management
 
-Use the Codex Profiles view or **Codex: Switch Profile** to choose a profile. Native Integration applies the choice when the current turn finishes, without reloading VS Code. Separate VS Code windows can use independent selections. The workspace selection persists across restarts. Quota information is for reference.
+Use the Codex Profiles view or **Codex: Switch Profile** to choose a profile. Native Integration applies the choice when the current turn finishes, without reloading VS Code. Separate VS Code windows can use independent selections. The workspace selection persists across restarts. Quota information is for reference unless you enable [automatic switching](#automatic-switching-opt-in).
 
 - Add accounts through the official `codex login` browser flow.
 - Store each account credential in an isolated local profile.
@@ -41,6 +41,17 @@ Use the Codex Profiles view or **Codex: Switch Profile** to choose a profile. Na
 - Detect external `auth.json` changes and prompt to reload when the current Codex session may need it.
 - Load Codex proxy variables from `CODEX_HOME/.env` for extension and launcher workflows.
 - Optionally refresh saved OAuth tokens in the background when a refresh token is present.
+
+### Automatic switching (opt-in)
+
+`codexAccountProfiles.autoSwitch` is off by default. While it is off, profiles change only when you choose one: nothing probes your accounts at startup, no prompt is sent on your behalf, and a quota error stays with the active profile.
+
+When you turn it on:
+
+- After a confirmed limit event, at the end of the turn, the extension checks the active profile's quota and switches to another enabled profile with its full quota available. A profile that hit a limit is skipped for `cooldownMinutes`. The switch is not confirmed, and the new profile stays selected for the workspace.
+- The failed message is **not** resent. Submit it again when ready. A message sent while the backend is changing is rejected for the same reason.
+- **Codex: Start with Selected Profile** picks the profile with the most remaining quota (at least `minimumRemainingPercent`) and asks first if `confirmBeforeSwitch` is on.
+- A standalone launcher run without a selected profile checks every enabled account before starting. With `startupSelectionMode` `2` (the default), **this sends `startupProbePrompt` to each account, which consumes quota**; `1` only reads quotas. Native Integration never probes during startup and uses the workspace selection or the first enabled profile.
 
 ## Reset planner and history
 
@@ -64,12 +75,12 @@ In the upcoming resets view, use **Export calendar (.ics)** to save a file you c
 
 ## Installation
 
-**Tested on Windows 10 and Windows 11 (x64).** All 20 manual acceptance checks passed for version 0.5.7.
+**Tested on Windows 10 and Windows 11 (x64).** All 20 manual acceptance checks passed for the manual-switching 0.5.7 build. The later opt-in `autoSwitch` changes have not been tested on a real Windows computer.
 
 This independent fork of [Codex Account Profiles](https://github.com/tahaluh/codex-account-profiles) provides a native Windows launcher, bundled CLI discovery, process-tree cleanup, and reliable profile verification and startup. The Marketplace listing above belongs to the upstream project.
 
 1. Install the official OpenAI Codex extension.
-2. Download the Windows x64 VSIX from the [0.5.7 release](https://github.com/dsm2201/codex-account-profiles/releases/tag/v0.5.7-winfix.1).
+2. Download the Windows x64 VSIX from the [0.5.7 release](https://github.com/dsm2201/codex-account-profiles/releases/tag/v0.5.7-winfix.1). That package predates the `autoSwitch` option; build from this repository to get it.
 3. Choose **Extensions: Install from VSIX...** in VS Code, select the package, and reload the window. The fork retains the upstream extension ID, so installation replaces the copy with that ID in the chosen VS Code instance.
 4. For Native Integration, run **Codex: Enable Native Integration**, reload the window, and open Codex.
 
@@ -119,7 +130,7 @@ The extension asks before configuring the Codex extension's CLI executable setti
 | `Codex: Copy Reset Schedule` | Copy upcoming reported dates as text. |
 | `Codex: Show Profile Limits` | Show cached quota information for saved profiles. |
 | `Codex: Switch Profile` | Pick the account used by the next Codex session. |
-| `Codex: Start with Selected Profile` | Choose an authorized profile and start Codex in a terminal. |
+| `Codex: Start with Selected Profile` | Start Codex in a terminal with a profile you choose, or with the one picked from quota when `autoSwitch` is on. |
 | `Codex: Enable Native Integration` | Point the Codex extension at the account profiles launcher. |
 | `Codex: Disable Native Integration` | Restore the previous global Codex CLI executable setting. |
 | `Codex: Open Launcher Folder` | Reveal the installed extension folder. |
@@ -128,6 +139,12 @@ The extension asks before configuring the Codex extension's CLI executable setti
 
 | Setting | Default | Description |
 | --- | ---: | --- |
+| `codexAccountProfiles.autoSwitch` | `false` | Opt in to [automatic switching](#automatic-switching-opt-in). The settings in the next five rows apply only when it is on. |
+| `codexAccountProfiles.startupSelectionMode` | `2` | Standalone launches without a selection: `1` reads quotas only; `2` first sends the startup probe prompt to each account. |
+| `codexAccountProfiles.startupProbePrompt` | `Reply with OK.` | Prompt sent once per account in startup selection mode `2`. |
+| `codexAccountProfiles.confirmBeforeSwitch` | `true` | Ask before Start Codex uses the profile picked from quota. |
+| `codexAccountProfiles.minimumRemainingPercent` | `1` | Minimum remaining quota for Start Codex to pick a profile. |
+| `codexAccountProfiles.cooldownMinutes` | `10` | Minutes to avoid retrying a profile after a rate-limit failure. |
 | `codexAccountProfiles.cacheTtlSeconds` | `60` | How long cached rate-limit data may be reused. |
 | `codexAccountProfiles.accountRequestTimeoutSeconds` | `60` | Per-request account app-server timeout in seconds, from 1 to 300. Initialization has a separate 15-second limit. |
 | `codexAccountProfiles.refreshIntervalSeconds` | `60` | How often enabled account limits are refreshed in the background. |
@@ -157,7 +174,7 @@ When Codex is launched through this extension's launcher:
 1. Codex starts in the selected account's own home, so credentials stay isolated and token updates stay with that account.
 2. Conversation folders and user configuration link to the shared Codex home (`~/.codex`, or `CODEX_SHARED_HOME`). Codex's `sqlite_home` points to the same shared directory. Terminal launches use this same history.
 3. Each VS Code window has its own runtime status and switch-request directory. No session-long global authentication lock is needed, and global `auth.json` is never replaced.
-4. At a safe turn boundary, the launcher stops the old backend to release Codex's conversation writer locks and resumes conversations in the new backend using metadata-only responses. It does not load full chat histories or check quotas to perform a manual switch. If restoration encounters a substantive error, the previous account is recovered.
+4. At a safe turn boundary, the launcher stops the old backend to release Codex's conversation writer locks and resumes conversations in the new backend using metadata-only responses. It does not load full chat histories, and a manual switch does not check quotas. If restoration encounters a substantive error, the previous account is recovered.
 
 An empty or closed tab without a saved rollout no longer cancels the whole switch. Missing conversations are deferred until used; empty sessions are recreated on demand with their original client identity. A conversation with accepted user turns is never replaced by an empty session. If its history is unavailable, the request reports an error and asks you to reopen it from history. Pre-existing account-local conversation/configuration paths are preserved as `.before-shared-*` backups when shared links are first installed. Different windows can use separate conversations concurrently; Codex's own writer lock still protects a conversation already open elsewhere.
 
@@ -173,7 +190,7 @@ Background token refresh is disabled by default. When enabled, the extension use
 
 ## Responsible Use
 
-This project manages local profiles that you are authorized to use. Version 0.5.7 removes quota-triggered account rotation and multi-profile startup probes. Quota errors remain with the active profile. The extension never automatically resubmits a failed request through another account. Choosing a different profile is a manual action. It is not intended to bypass provider policies, account limits, or terms of service. Use only accounts and organizations where you have permission to run Codex.
+This project manages local profiles that you are authorized to use. By default, choosing a different profile is a manual action and quota errors remain with the active profile. Quota-triggered switching and startup probes run only if you enable `autoSwitch`. The extension never automatically resubmits a failed request through another account. It is not intended to bypass provider policies, account limits, or terms of service. Use only accounts and organizations where you have permission to run Codex.
 
 ## Development
 
@@ -194,7 +211,7 @@ npm run package
 
 The VS Code entrypoint is `src/extension.ts`. Windows x64 starts the shared JavaScript launcher through the EXE built from `native/WindowsLauncher.cs`. The EXE inherits the three standard streams, propagates the child exit code and uses a Windows Job Object to terminate descendants when it exits. VS Code supplies the official extension path on activation and on extension changes. Windows Native Integration prefers that bundled CLI so it starts with the backend shipped for the official UI. If the saved binary is unavailable at cold start, the launcher waits up to five seconds for the registry to refresh and then tries the local CLI. Reload the window if VS Code has yet to activate the updated installation. Linux and macOS use `bin/codex-account-profiles` directly.
 
-The 0.5.7 automated suite passed 100 tests with zero failures and one POSIX-specific test skipped. Manual acceptance passed on two physical computers running Windows 10 x64 and Windows 11 x64. See [Windows compatibility](WINDOWS_COMPATIBILITY.md) for test scope and limits.
+The automated suite covers switching with `autoSwitch` both off and on. With `autoSwitch` restored, it has only been run on Linux. Before that change, the 0.5.7 automated suite passed 100 tests with zero failures and one POSIX-specific test skipped. Manual acceptance passed on two physical computers running Windows 10 x64 and Windows 11 x64. See [Windows compatibility](WINDOWS_COMPATIBILITY.md) for test scope and limits.
 
 ## Contributing
 
