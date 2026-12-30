@@ -509,6 +509,8 @@ async function chooseAccount(context, store, minimum, excludeId) {
     });
     const checked = [];
     for (const account of candidates) {
+        if (!config().get("autoSwitch", false))
+            return undefined;
         try {
             const limits = await getLimits(context, account);
             const remaining = (0, codexClient_1.remainingPercent)(limits);
@@ -912,7 +914,7 @@ async function switchAccount(context, store) {
     }
     return selected.account;
 }
-async function requestBackendSwitch(context, store, account, confirm) {
+async function requestBackendSwitch(context, store, account, confirm, automatic = false) {
     if (store.all().find(item => item.id === account.id)?.importStatus === "needsLogin") {
         vscode.window.showWarningMessage(`Re-authenticate '${account.name}' on this computer before selecting it.`);
         return false;
@@ -926,6 +928,8 @@ async function requestBackendSwitch(context, store, account, confirm) {
         await syncLauncherRegistry(context, store);
         const directory = runtimeDirectory(context);
         const launcher = await readOwnedLauncher(directory);
+        if (automatic && !config().get("autoSwitch", false))
+            return false;
         const previousSelection = selectedId;
         switchError = undefined;
         await selectProfile(context, account.id);
@@ -955,11 +959,13 @@ async function requestBackendSwitch(context, store, account, confirm) {
 // the workspace, unless the user has chosen something else in the meantime.
 async function adoptAutomaticSwitch(context, store, directory, runtimeId, currentId) {
     const event = await readRuntimeJson(directory, "auto-switch.json");
+    if (!config().get("autoSwitch", false))
+        return;
     if (!event?.previousId || event.runtimeId !== runtimeId || event.accountId !== currentId)
         return;
     await node_fs_1.promises.unlink(path.join(directory, "auto-switch.json")).catch(() => undefined);
     await store.markLimited(event.previousId);
-    if (pendingSwitch || selectedId && selectedId !== event.previousId)
+    if (!config().get("autoSwitch", false) || pendingSwitch || selectedId && selectedId !== event.previousId)
         return;
     await selectProfile(context, currentId);
     const name = store.all().find(account => account.id === currentId)?.name ?? currentId;
@@ -1006,6 +1012,8 @@ async function monitorAutomaticSwitch(context, store) {
     automaticSwitchInFlight = true;
     try {
         const currentLimits = await getLimits(context, current, true);
+        if (!config().get("autoSwitch", false))
+            return;
         const currentRemaining = (0, codexClient_1.remainingPercent)(currentLimits);
         if (trigger)
             await store.markLimited(current.id);
@@ -1024,6 +1032,8 @@ async function monitorAutomaticSwitch(context, store) {
             return;
         }
         const next = await chooseAccount(context, store, 100, current.id);
+        if (!config().get("autoSwitch", false))
+            return;
         try {
             await node_fs_1.promises.unlink(path.join(dataDir, "rate-limit-trigger.json"));
         }
@@ -1040,8 +1050,9 @@ async function monitorAutomaticSwitch(context, store) {
         }
         await context.workspaceState.update("codexAccountProfiles.lastAutoDecision", eventAt);
         await context.workspaceState.update("codexAccountProfiles.lastAutoSwitch", now);
-        await requestBackendSwitch(context, store, next.account, false);
-        vscode.window.showInformationMessage(`Limit reached. Automatically switching to '${next.account.name}'.`);
+        if (await requestBackendSwitch(context, store, next.account, false, true)) {
+            vscode.window.showInformationMessage(`Limit reached. Automatically switching to '${next.account.name}'.`);
+        }
     }
     finally {
         automaticSwitchInFlight = false;

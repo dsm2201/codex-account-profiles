@@ -6,6 +6,7 @@ All notable changes to Codex Account Profiles are documented here.
 
 - Restore automatic switching as an opt-in: `autoSwitch` (default off) and the related `startupSelectionMode`, `startupProbePrompt`, `confirmBeforeSwitch`, `minimumRemainingPercent` and `cooldownMinutes` settings. With it off, behavior matches 0.5.7: no startup probes, no prompts, no automatic switching. An `autoSwitch` value already saved in your settings applies again.
 - With it on: failed messages are still not resent; Native Integration still never probes during startup; `confirmBeforeSwitch` applies to the profile Start Codex picks from quota; a switch made by the launcher stays selected for the workspace.
+- Cancel an in-flight automatic selection when `autoSwitch` is turned off, before it can queue a profile change.
 - Run on Linux only. Not tested on a real Windows computer.
 
 ## 0.5.7

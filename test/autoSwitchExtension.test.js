@@ -126,4 +126,27 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   await monitor();
   assert.equal(await selected(), "second");
   await assert.rejects(fs.access(path.join(dir, "auto-switch.json")));
+
+  // Disabling automatic switching while its quota request is in flight must
+  // prevent the completed decision from queuing a profile change.
+  settings.cooldownMinutes = 0;
+  await context.globalState.update("codexAccountProfiles.rateLimitCache", {
+    first: { result: { rateLimits: { primary: { usedPercent: 0 } } }, checkedAt: Date.now() },
+  });
+  const update = context.globalState.update;
+  let disabledDuringRead = false;
+  context.globalState.update = async (key, value) => {
+    await update(key, value);
+    if (key === "codexAccountProfiles.rateLimitCache") {
+      settings.autoSwitch = false;
+      disabledDuringRead = true;
+    }
+  };
+  const eventAt = Date.now();
+  await write("rate-limit-trigger.json", { accountId: "second", detectedAt: eventAt });
+  await write("turn-finished.json", { accountId: "second", finishedAt: eventAt });
+  await monitor();
+  assert.equal(disabledDuringRead, true);
+  assert.equal(await selected(), "second");
+  await assert.rejects(fs.access(path.join(dir, "switch-request.json")));
 });
